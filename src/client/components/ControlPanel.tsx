@@ -306,12 +306,12 @@ export function ControlPanel(props: ControlPanelProps) {
       />
       <Slider
         label="Max friend ratio"
-        hint="0 disables the filter"
+        hint="Percent of strongest overlap required (0 disables)"
         value={settings.maxFriendRatio}
         min={0}
-        max={1}
-        step={0.05}
-        format={(v) => (v === 0 ? 'off' : v.toFixed(2))}
+        max={95}
+        step={5}
+        format={(v) => (v === 0 ? 'off' : `${v}%`)}
         onChange={(v) => onChange({ maxFriendRatio: v })}
       />
       <Slider
