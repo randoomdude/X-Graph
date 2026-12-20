@@ -1,6 +1,6 @@
 import { APIFY_DEFAULT_ACTOR_ID, APIFY_DEFAULT_UNIT_USD } from '../../shared/constants.js';
 import type { AccountRecord, RelationType } from '../../shared/types.js';
-import { nextPageCursor, normalizeProfile, object } from './types.js';
+import { nextPageCursor, normalizeProfile, object, ProviderHttpError } from './types.js';
 import type { AdapterRequestOptions, FetchLike, PageResult, ProfileBatchResult, XDataAdapter } from './types.js';
 
 interface ApifyOptions {
@@ -46,7 +46,7 @@ export class ApifyAdapter implements XDataAdapter {
     }
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
-      throw new Error(`Apify Actor request returned HTTP ${response.status}.`);
+      throw new ProviderHttpError(`Apify Actor request returned HTTP ${response.status}.`, response.status);
     }
     let data: unknown;
     try { data = await response.json(); } catch { throw new Error('Apify returned invalid JSON.'); }

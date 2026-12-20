@@ -15,6 +15,9 @@ const server = app.listen(port, host, () => {
 });
 
 function shutdown() {
+  if (typeof app.locals.cancelHarvests === 'function') {
+    app.locals.cancelHarvests();
+  }
   server.close(() => {
     db.close();
     process.exit(0);

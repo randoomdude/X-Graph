@@ -100,7 +100,15 @@ async function embeddings(nodes: GraphNode[], config: EmbeddingConfig, fetchFn: 
       body: JSON.stringify({ model: config.model, input: batch.map(item => item.text) }),
     });
     if (!response.ok) throw new Error('Embedding request failed');
-    const { data } = await response.json() as { data: { index?: number; embedding: number[] }[] };
+    const contentLength = Number(response.headers.get('content-length'));
+    const maxBytes = 10 * 1024 * 1024;
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error('Embedding response too large');
+    }
+    const rawText = await response.text();
+    if (Buffer.byteLength(rawText, 'utf8') > maxBytes) throw new Error('Embedding response too large');
+    const { data } = JSON.parse(rawText) as { data: { index?: number; embedding: number[] }[] };
     if (!Array.isArray(data) || data.length !== batch.length) throw new Error('Incomplete batch');
     data.forEach(({ index, embedding }, position) => {
       const item = batch[index ?? position];

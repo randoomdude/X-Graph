@@ -78,6 +78,10 @@ class AvatarCache {
     this.pump();
   }
 
+  clearFailed(): void {
+    this.failed.clear();
+  }
+
   destroy(): void {
     this.destroyed = true;
     this.queue = [];
@@ -184,6 +188,7 @@ export class GraphRenderer {
     this.hovered = -1;
     this.selected = -1;
     this.quadtree.clear(); // never hit-test against a previous graph's indices
+    this.avatars.clearFailed();
     this.treeDirty = true;
     this.autoFit = true;
     this.anim = null;
@@ -378,6 +383,11 @@ export class GraphRenderer {
         this.callbacks.onSelect?.(hit >= 0 ? hit : null);
         this.requestRender();
       }
+    });
+    on('pointercancel', (e) => {
+      this.drag = null;
+      if (c.hasPointerCapture(e.pointerId)) c.releasePointerCapture(e.pointerId);
+      c.style.cursor = this.hovered >= 0 ? 'pointer' : 'grab';
     });
     on('pointerleave', () => {
       this.pointer.inside = false;

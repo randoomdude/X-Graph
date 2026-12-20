@@ -253,7 +253,9 @@ function drawTile(
     const px = (node.x - bounds.minX) * scale - tile.x;
     const py = (node.y - bounds.minY) * scale - tile.y;
     const pr = Math.max(node.radius * scale, 1.2);
-    if (px + pr < 0 || py + pr < 0 || px - pr > tile.width || py - pr > tile.height) continue;
+    const ringWidth = Math.max(1.5, pr * 0.07);
+    const cullRadius = pr + ringWidth;
+    if (px + cullRadius < 0 || py + cullRadius < 0 || px - cullRadius > tile.width || py - cullRadius > tile.height) continue;
     const dimmed =
       opts.focusCommunity !== null && opts.focusCommunity !== undefined && node.community !== opts.focusCommunity;
     ctx.globalAlpha = dimmed ? 0.1 : 1;
@@ -309,7 +311,7 @@ function tryCreateStitchCanvas(width: number, height: number): HTMLCanvasElement
 export async function exportGraphAsPng(options: ExportOptions): Promise<ExportResult> {
   const { signal, onProgress } = options;
   const maxTile = options.maxTileSize ?? 2048;
-  const nodes = [...options.nodes];
+  const nodes = options.nodes.map((n) => ({ ...n })).sort((a, b) => b.radius - a.radius);
   const report = (f: number, label: string) => onProgress?.(Math.min(1, Math.max(0, f)), label);
   throwIfAborted(signal);
 

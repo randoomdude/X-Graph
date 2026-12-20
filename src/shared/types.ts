@@ -75,6 +75,7 @@ export interface HarvestEstimateRequest {
   includeProfileLookup: boolean;
   forceRefreshDays: number;
   unitCostUsd?: number;
+  apifyActorId?: string;
 }
 
 export interface HarvestCostEstimate {

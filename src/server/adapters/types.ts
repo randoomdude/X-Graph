@@ -4,6 +4,16 @@ import type { AccountRecord, HarvestProvider, RelationType } from '../../shared/
 export type FetchLike = typeof fetch;
 export type SleepLike = (ms: number, signal?: AbortSignal) => Promise<void>;
 
+export class ProviderHttpError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = 'ProviderHttpError';
+  }
+}
+
 export interface AdapterRequestOptions {
   signal?: AbortSignal;
   /** The maximum charge authorized for this request. */

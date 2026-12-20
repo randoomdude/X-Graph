@@ -61,6 +61,8 @@ function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
 function validateEmbeddingConfig(raw: unknown): EmbeddingConfig | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const obj = raw as Record<string, unknown>;
@@ -75,6 +77,16 @@ function validateEmbeddingConfig(raw: unknown): EmbeddingConfig | undefined {
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new HttpError(400, 'Embedding endpoint must use HTTP or HTTPS.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new HttpError(400, 'Embedding endpoint URL must not include embedded credentials.');
+  }
+  const allowRemote = process.env.ALLOW_REMOTE_EMBEDDINGS === '1';
+  if (!allowRemote && !LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new HttpError(
+      400,
+      'Embedding endpoint must be a loopback address (localhost / 127.0.0.1 / [::1]) unless ALLOW_REMOTE_EMBEDDINGS=1 is set.',
+    );
   }
   const apiKey = asString(obj.apiKey);
   return apiKey ? { baseUrl: parsed.href, model, apiKey } : { baseUrl: parsed.href, model };
@@ -121,6 +133,7 @@ export function createApp(options: CreateAppOptions): Express {
   const { db, fetchFn = fetch, adapterOverride } = options;
   const harvestManager = new HarvestManager(db);
   const app = express();
+  app.locals.cancelHarvests = () => harvestManager.cancelAll();
 
   app.disable('x-powered-by');
   app.use(
@@ -129,7 +142,7 @@ export function createApp(options: CreateAppOptions): Express {
         if (!origin) return cb(null, true);
         try {
           const url = new URL(origin);
-          if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') {
+          if (LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) {
             return cb(null, true);
           }
         } catch {
@@ -139,6 +152,37 @@ export function createApp(options: CreateAppOptions): Express {
       },
     }),
   );
+  // Block cross-site/form/no-cors simple POST requests against localhost API routes.
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+      return next();
+    }
+    const fetchSite = req.get('sec-fetch-site');
+    if (fetchSite && fetchSite.toLowerCase() === 'cross-site') {
+      res.status(403).json({ error: 'Cross-site requests are not allowed.' });
+      return;
+    }
+    const origin = req.get('origin');
+    if (origin) {
+      let hostname = '';
+      try {
+        hostname = new URL(origin).hostname.toLowerCase();
+      } catch {
+        res.status(403).json({ error: 'Invalid request origin.' });
+        return;
+      }
+      if (!LOOPBACK_HOSTS.has(hostname)) {
+        res.status(403).json({ error: 'Origin is not allowed.' });
+        return;
+      }
+    }
+    const contentType = req.get('content-type')?.toLowerCase() ?? '';
+    if (!contentType.includes('application/json')) {
+      res.status(415).json({ error: 'Content-Type must be application/json.' });
+      return;
+    }
+    next();
+  });
   app.use(express.json({ limit: '100mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -163,6 +207,7 @@ export function createApp(options: CreateAppOptions): Express {
 
   app.post('/api/dataset/clear', (_req, res) => {
     try {
+      harvestManager.cancelAll();
       db.clearAll();
       res.json(db.getDatasetSummary());
     } catch (err) {
@@ -232,8 +277,12 @@ export function createApp(options: CreateAppOptions): Express {
         if (parsed.accounts.length) db.upsertAccounts(parsed.accounts);
         for (const rel of parsed.relations) {
           const existing = db.getRelationIds(rel.accountId, rel.type) ?? [];
+          const acct = db.getAccount(rel.accountId);
+          const existingComplete = rel.type === 'friends'
+            ? Boolean(acct?.friendsSampleComplete)
+            : Boolean(acct?.followersSampleComplete);
           const merged = existing.length ? [...new Set([...existing, ...rel.targetIds])] : rel.targetIds;
-          db.saveRelationIds(rel.accountId, rel.type, merged, rel.complete);
+          db.saveRelationIds(rel.accountId, rel.type, merged, rel.complete || existingComplete);
         }
       });
 
@@ -265,6 +314,7 @@ export function createApp(options: CreateAppOptions): Express {
         includeProfileLookup: asBoolean(body.includeProfileLookup, true),
         forceRefreshDays: asNumber(body.forceRefreshDays, DEFAULT_FORCE_REFRESH_DAYS),
         unitCostUsd: typeof body.unitCostUsd === 'number' ? body.unitCostUsd : undefined,
+        apifyActorId: asString(body.apifyActorId),
       };
       const estimate = estimateHarvestCost(db, estimateReq);
       res.json(estimate);

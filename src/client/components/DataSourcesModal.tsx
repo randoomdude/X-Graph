@@ -331,7 +331,7 @@ function ArchiveTab({ summary, onDatasetChanged, onClose }: DataSourcesModalProp
 function ApiTab({ rootAccountId, job, onJobUpdate, summary }: DataSourcesModalProps) {
   const [provider, setProvider] = useState<HarvestProvider>('socialdata');
   const [apiKey, setApiKey] = useState('');
-  const [actorId, setActorId] = useState(APIFY_DEFAULT_ACTOR_ID);
+  const [actorId, setActorId] = useState('');
   const [rootId, setRootId] = useState(rootAccountId ?? '');
   const [relation, setRelation] = useState<RelationType>('friends');
   const [sampleLimit, setSampleLimit] = useState(DEFAULT_SAMPLE_LIMIT);
@@ -360,6 +360,7 @@ function ApiTab({ rootAccountId, job, onJobUpdate, summary }: DataSourcesModalPr
     maxAccountFollows: maxFollows,
     includeProfileLookup: includeProfiles,
     forceRefreshDays: refreshDays,
+    ...(provider === 'apify' && actorId.trim() ? { apifyActorId: actorId.trim() } : {}),
   });
 
   const runEstimate = async () => {
@@ -382,7 +383,6 @@ function ApiTab({ rootAccountId, job, onJobUpdate, summary }: DataSourcesModalPr
       const status = await api.startHarvest({
         ...baseRequest(),
         apiKey,
-        ...(provider === 'apify' && actorId.trim() ? { apifyActorId: actorId.trim() } : {}),
         maxBudgetUsd: capValue,
         confirmSpend: true,
       });
@@ -409,7 +409,8 @@ function ApiTab({ rootAccountId, job, onJobUpdate, summary }: DataSourcesModalPr
   };
 
   const overCap = estimate !== null && capValid && estimate.estimatedTotalUsd > capValue;
-  const canStart = !running && busy === null && apiKey.trim().length > 0 && rootId.trim().length > 0 && capValid && confirmSpend;
+  const apifyActorValid = provider !== 'apify' || actorId.trim().length > 0;
+  const canStart = !running && busy === null && apiKey.trim().length > 0 && rootId.trim().length > 0 && capValid && apifyActorValid && confirmSpend;
   const pct = job && job.totalAccounts > 0 ? Math.min(100, Math.round(((job.processedAccounts + job.skippedCached) / job.totalAccounts) * 100)) : 0;
 
   return (
@@ -447,9 +448,14 @@ function ApiTab({ rootAccountId, job, onJobUpdate, summary }: DataSourcesModalPr
         {provider === 'apify' && (
           <label className="field">
             <span className="field-head">
-              <span>Apify Actor ID (optional)</span>
+              <span>Apify Actor ID (required for following/followers)</span>
             </span>
-            <input type="text" value={actorId} onChange={(e) => setActorId(e.target.value)} />
+            <input
+              type="text"
+              placeholder={`e.g. owner~following-scraper (default ${APIFY_DEFAULT_ACTOR_ID} scrapes tweets only)`}
+              value={actorId}
+              onChange={(e) => setActorId(e.target.value)}
+            />
           </label>
         )}
 

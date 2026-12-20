@@ -1,7 +1,7 @@
 import { SOCIALDATA_RPM, SOCIALDATA_UNIT_USD } from '../../shared/constants.js';
 import type { RelationType } from '../../shared/types.js';
 import {
-  fetchWithBackoff, nextPageCursor, normalizeProfile, object, TokenBucket,
+  fetchWithBackoff, nextPageCursor, normalizeProfile, object, ProviderHttpError, TokenBucket,
 } from './types.js';
 import type { AdapterRequestOptions, FetchLike, PageResult, ProfileBatchResult, SleepLike, XDataAdapter } from './types.js';
 
@@ -43,7 +43,7 @@ export class SocialDataAdapter implements XDataAdapter {
     }
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
-      throw new Error(`SocialData request returned HTTP ${response.status}.`);
+      throw new ProviderHttpError(`SocialData request returned HTTP ${response.status}.`, response.status);
     }
     try { return await response.json(); } catch { throw new Error('SocialData returned invalid JSON.'); }
   }

@@ -5,6 +5,7 @@ import type {
 } from '../../shared/types.js';
 import { ApifyAdapter } from './apifyAdapter.js';
 import { SocialDataAdapter } from './socialDataAdapter.js';
+import { ProviderHttpError } from './types.js';
 import type { AdapterRequestOptions, ProfileBatchResult, XDataAdapter } from './types.js';
 
 const incompleteEnd = 'x-graph:incomplete-relation-end';
@@ -40,6 +41,7 @@ function follows(account: AccountRecord | undefined | null, req: HarvestEstimate
 }
 
 function usableCheckpoint(store: HarvestStore, req: HarvestEstimateRequest, id: string, fresh: boolean) {
+  if (req.forceRefreshDays === 0) return null;
   const checkpoint = store.getHarvestCursor(cursorKey(req, id));
   if (!fresh && checkpoint && checkpoint.collectedIds.length >= req.sampleLimit) {
     const relation = store.getRelationIds(id, req.relationType);
@@ -57,12 +59,17 @@ function scope(store: HarvestStore, req: HarvestEstimateRequest) {
   const refreshCutoff = now - req.forceRefreshDays * 86_400_000;
   const current: { id: string; account: AccountRecord | undefined; cached: boolean; fresh: boolean }[] = [];
   let skippedMega = 0;
+  let skippedInaccessible = 0;
   let unsupported = ids.length - numericIds.length;
 
   for (const id of numericIds) {
     const account = profiles.get(id);
     if (account?.isSynthetic) {
       unsupported++;
+      continue;
+    }
+    if (account?.isProtected || account?.isDeleted) {
+      skippedInaccessible++;
       continue;
     }
     if ((follows(account, req) ?? 0) > req.maxAccountFollows) {
@@ -83,6 +90,7 @@ function scope(store: HarvestStore, req: HarvestEstimateRequest) {
   const warnings: string[] = [];
   if (!rootRelations) warnings.push('The root account has no imported relation list for this direction.');
   if (unsupported) warnings.push(`Skipped ${unsupported} synthetic or handle-only account(s) without a usable X ID.`);
+  if (skippedInaccessible) warnings.push(`Skipped ${skippedInaccessible} protected or deleted account(s).`);
   return { ids, current, skippedMega, warnings };
 }
 
@@ -176,6 +184,12 @@ export class HarvestManager {
     return this.getJob(jobId);
   }
 
+  cancelAll(): void {
+    for (const controller of this.controllers.values()) {
+      controller.abort();
+    }
+  }
+
   listJobs(): HarvestJobStatus[] {
     return [...this.jobs.values()].map((job) => this.snapshot(job));
   }
@@ -264,6 +278,11 @@ export class HarvestManager {
             account = this.store.getAccount(id);
             if (account?.screenName && !hasSecret(account.screenName)) status.currentScreenName = account.screenName;
           }
+          if (account?.isProtected || account?.isDeleted) {
+            status.warnings.push(`Skipped protected or deleted account ${status.currentScreenName ?? id}.`);
+            status.processedAccounts++;
+            continue;
+          }
           if ((follows(account, req) ?? 0) > req.maxAccountFollows) {
             status.warnings.push(`Skipped an account above the configured ${req.relationType} limit after profile lookup.`);
             status.processedAccounts++;
@@ -291,6 +310,19 @@ export class HarvestManager {
             signal.throwIfAborted();
           }
           status.processedAccounts++;
+        } catch (err) {
+          if (err instanceof ProviderHttpError && (err.status === 403 || err.status === 404)) {
+            const patch = err.status === 403
+              ? { id, isProtected: true }
+              : { id, isDeleted: true };
+            this.store.upsertAccounts([patch]);
+            status.warnings.push(
+              `Skipped ${err.status === 403 ? 'protected' : 'deleted/unavailable'} account ${status.currentScreenName ?? id} (HTTP ${err.status}).`,
+            );
+            status.processedAccounts++;
+            continue;
+          }
+          throw err;
         } finally {
           if (havePage) {
             const fullyCollected = complete && collected.size <= req.sampleLimit;

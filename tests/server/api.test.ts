@@ -10,7 +10,7 @@ import type {
 } from '../../src/shared/types.js';
 import { createDb, type XGraphDb } from '../../src/server/db.js';
 import { createApp } from '../../src/server/routes/api.js';
-import type { XDataAdapter } from '../../src/server/adapters/types.js';
+import { ProviderHttpError, type XDataAdapter } from '../../src/server/adapters/types.js';
 
 interface TestServer {
   baseUrl: string;
@@ -359,5 +359,164 @@ describe('X-Graph Express API end-to-end', () => {
     expect(okAvatar.status).toBe(200);
     expect(okAvatar.headers.get('content-type')).toBe('image/png');
     expect(fetchCalled).toBe(true);
+  });
+
+  it('guards against localhost CSRF, remote/credentialed embedding URLs, preserves HAR complete flag, forwards apifyActorId, and skips 403/404 accounts', async () => {
+    const adapter: XDataAdapter = {
+      provider: 'socialdata',
+      unitCostUsd: 0.0002,
+      maxPerPage: 200,
+      fixedPageSize: false,
+      async fetchProfiles(ids) {
+        if (ids[0] === '403') throw new ProviderHttpError('Forbidden', 403);
+        if (ids[0] === '404') throw new ProviderHttpError('Not found', 404);
+        return {
+          profiles: ids.map((id) => ({ id, screenName: `ok_${id}`, name: 'OK', followersCount: 10, friendsCount: 5 })),
+          recordsBilled: ids.length,
+        };
+      },
+      async fetchRelationPage() {
+        return { targetIds: ['900'], nextCursor: null, complete: true, recordsBilled: 1, profiles: [] };
+      },
+    };
+    const srv = await startTestServer({ adapter });
+
+    // CSRF protections
+    const crossOrigin = await fetch(`${srv.baseUrl}/api/dataset/clear`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+      body: '{}',
+    });
+    expect(crossOrigin.status).toBe(403);
+
+    const secFetch = await fetch(`${srv.baseUrl}/api/dataset/clear`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'cross-site' },
+      body: '{}',
+    });
+    expect(secFetch.status).toBe(403);
+
+    const simpleForm = await fetch(`${srv.baseUrl}/api/dataset/clear`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: '',
+    });
+    expect(simpleForm.status).toBe(415);
+
+    // Seed archive with 403, 404, and valid account 777
+    await jsonPost<ImportResult>(srv.baseUrl, '/api/import/x-archive', {
+      files: [
+        { name: 'account.js', content: 'window.YTD.account.part0 = [{"account":{"accountId":"1","username":"me"}}];' },
+        {
+          name: 'following.js',
+          content:
+            'window.YTD.following.part0 = [{"following":{"accountId":"403"}},{"following":{"accountId":"404"}},{"following":{"accountId":"777"}}];',
+        },
+      ],
+    });
+    expect(srv.db.getAccount('1')?.friendsSampleComplete).toBe(true);
+
+    // Merging a partial HAR onto account 1 must preserve friendsSampleComplete = true
+    await jsonPost<ImportResult>(srv.baseUrl, '/api/import/har', {
+      harJson: JSON.stringify({
+        log: {
+          entries: [
+            {
+              request: { url: 'https://x.com/i/api/graphql/x/Following?variables=%7B%22userId%22%3A%221%22%7D' },
+              response: {
+                content: {
+                  text: JSON.stringify({
+                    instructions: [
+                      {
+                        type: 'TimelineAddEntries',
+                        entries: [
+                          {
+                            content: {
+                              itemContent: {
+                                user_results: {
+                                  result: {
+                                    __typename: 'User',
+                                    rest_id: '888',
+                                    legacy: { screen_name: 'extra_888', name: 'Extra' },
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        ],
+                      },
+                    ],
+                  }),
+                },
+              },
+            },
+          ],
+        },
+      }),
+    });
+    expect(srv.db.getAccount('1')?.friendsSampleComplete).toBe(true);
+    expect(srv.db.getRelationIds('1', 'friends')).toContain('888');
+
+    // Embedding endpoint hardening
+    const remoteEmb = await jsonPost<{ error: string }>(srv.baseUrl, '/api/graph/build', {
+      rootAccountId: '1',
+      mode: 'bio-proxy',
+      embeddingConfig: { baseUrl: 'https://attacker.example/v1/embeddings', model: 'm' },
+    });
+    expect(remoteEmb.status).toBe(400);
+
+    const credEmb = await jsonPost<{ error: string }>(srv.baseUrl, '/api/graph/build', {
+      rootAccountId: '1',
+      mode: 'bio-proxy',
+      embeddingConfig: { baseUrl: 'http://user:pass@127.0.0.1:11434/v1/embeddings', model: 'm' },
+    });
+    expect(credEmb.status).toBe(400);
+
+    // Custom apifyActorId forwarded on /api/harvest/estimate
+    const est = await jsonPost<HarvestCostEstimate>(srv.baseUrl, '/api/harvest/estimate', {
+      provider: 'apify',
+      apifyActorId: 'custom-owner~following-scraper',
+      rootAccountId: '1',
+      relationType: 'friends',
+      sampleLimit: 50,
+      maxAccountFollows: 100000,
+      includeProfileLookup: true,
+      forceRefreshDays: 30,
+    });
+    expect(est.status).toBe(200);
+    expect(est.data.warnings.some((w) => w.includes('Select an Apify Actor'))).toBe(false);
+
+    // Harvest continues past 403/404 accounts, marks flags, and succeeds for 777
+    const started = await jsonPost<HarvestJobStatus>(srv.baseUrl, '/api/harvest/start', {
+      provider: 'socialdata',
+      rootAccountId: '1',
+      relationType: 'friends',
+      sampleLimit: 50,
+      maxAccountFollows: 100000,
+      includeProfileLookup: true,
+      forceRefreshDays: 30,
+      apiKey: 'secret-token-xyz',
+      maxBudgetUsd: 1,
+      confirmSpend: true,
+    });
+    expect(started.status).toBe(202);
+    const done = await waitForJob(srv.baseUrl, started.data.jobId);
+    expect(done.status).toBe('completed');
+    expect(srv.db.getAccount('403')?.isProtected).toBe(true);
+    expect(srv.db.getAccount('404')?.isDeleted).toBe(true);
+    expect(srv.db.getRelationIds('777', 'friends')).toEqual(['900']);
+
+    // Subsequent estimate skips 403 and 404 accounts automatically
+    const reEst = await jsonPost<HarvestCostEstimate>(srv.baseUrl, '/api/harvest/estimate', {
+      provider: 'socialdata',
+      rootAccountId: '1',
+      relationType: 'friends',
+      sampleLimit: 50,
+      maxAccountFollows: 100000,
+      includeProfileLookup: true,
+      forceRefreshDays: 30,
+    });
+    expect(reEst.status).toBe(200);
+    expect(reEst.data.warnings.some((w) => w.includes('protected or deleted'))).toBe(true);
   });
 });
