@@ -1,4 +1,6 @@
 import type {
+  AccountRecord,
+  AccountStatusPatch,
   DatasetSummary,
   GraphBuildRequest,
   GraphPayload,
@@ -20,7 +22,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function request<T>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
@@ -65,6 +67,8 @@ export const api = {
   }) => request<ImportResult>('POST', '/api/import/x-archive', payload),
   importHar: (payload: { harJson: string; rootAccountId?: string }) =>
     request<ImportResult>('POST', '/api/import/har', payload),
+  updateAccountStatus: (accountId: string, patch: AccountStatusPatch) =>
+    request<AccountRecord>('PATCH', `/api/accounts/${encodeURIComponent(accountId)}/status`, patch),
   estimateHarvest: (req: HarvestEstimateRequest) => request<HarvestCostEstimate>('POST', '/api/harvest/estimate', req),
   startHarvest: (req: HarvestStartRequest) => request<HarvestJobStatus>('POST', '/api/harvest/start', req),
   harvestJob: (jobId: string, signal?: AbortSignal) =>

@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLOutputValue, StatementSync } from 'node:sqlite';
 import type {
-  AccountRecord, AvatarRecord, DatasetSummary, GraphPayload, HarvestCursorRecord,
+  AccountRecord, AccountStatusPatch, AvatarRecord, DatasetSummary, GraphPayload, HarvestCursorRecord,
   HarvestStore, HealthResponse, InteractionRecord, RelationType,
 } from '../shared/types.js';
 
@@ -21,6 +21,7 @@ function account(row: Row): AccountRecord {
     avatarUrl: row.avatar_url as string | null,
     isProtected: Boolean(row.protected),
     isDeleted: Boolean(row.deleted),
+    isSuspended: Boolean(row.suspended),
     isSynthetic: Boolean(row.synthetic),
     lastProfileAt: row.last_profile_at as string | null,
     friendsCollectedAt: row.friends_at as string | null,
@@ -45,6 +46,7 @@ export class XGraphDb implements HarvestStore {
         bio TEXT NOT NULL DEFAULT '', followers_count INTEGER NOT NULL DEFAULT 0,
         friends_count INTEGER NOT NULL DEFAULT 0, statuses_count INTEGER NOT NULL DEFAULT 0,
         avatar_url TEXT, protected INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0,
+        suspended INTEGER DEFAULT 0,
         synthetic INTEGER DEFAULT 0, last_profile_at TEXT, friends_at TEXT, followers_at TEXT,
         friends_complete INTEGER DEFAULT 0, followers_complete INTEGER DEFAULT 0
       );
@@ -70,6 +72,10 @@ export class XGraphDb implements HarvestStore {
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
       INSERT OR IGNORE INTO meta VALUES ('dataset_version', 1);
     `);
+    const cols = this.db.prepare('PRAGMA table_info(accounts)').all() as Row[];
+    if (!cols.some((c) => String(c.name) === 'suspended')) {
+      this.db.exec('ALTER TABLE accounts ADD COLUMN suspended INTEGER DEFAULT 0');
+    }
   }
 
   private sql(query: string): StatementSync {
@@ -164,12 +170,13 @@ export class XGraphDb implements HarvestStore {
     this.mutate(() => {
       const save = this.sql(`INSERT INTO accounts
         (id, screen_name, name, bio, followers_count, friends_count, statuses_count, avatar_url,
-         protected, deleted, synthetic, last_profile_at, friends_at, followers_at, friends_complete, followers_complete)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         protected, deleted, suspended, synthetic, last_profile_at, friends_at, followers_at, friends_complete, followers_complete)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET screen_name=excluded.screen_name, name=excluded.name,
         bio=excluded.bio, followers_count=excluded.followers_count, friends_count=excluded.friends_count,
         statuses_count=excluded.statuses_count, avatar_url=excluded.avatar_url, protected=excluded.protected,
-        deleted=excluded.deleted, synthetic=excluded.synthetic, last_profile_at=excluded.last_profile_at,
+        deleted=excluded.deleted, suspended=excluded.suspended, synthetic=excluded.synthetic,
+        last_profile_at=excluded.last_profile_at,
         friends_at=excluded.friends_at, followers_at=excluded.followers_at,
         friends_complete=excluded.friends_complete, followers_complete=excluded.followers_complete`);
       for (const patch of accounts) {
@@ -182,12 +189,26 @@ export class XGraphDb implements HarvestStore {
         const a = { ...old, ...defined };
         save.run(id, a.screenName ?? id, a.name ?? a.screenName ?? id, a.bio ?? '',
           a.followersCount ?? 0, a.friendsCount ?? 0, a.statusesCount ?? 0, a.avatarUrl ?? null,
-          +!!a.isProtected, +!!a.isDeleted, +!!a.isSynthetic, a.lastProfileAt ?? null,
+          +!!a.isProtected, +!!a.isDeleted, +!!a.isSuspended, +!!a.isSynthetic, a.lastProfileAt ?? null,
           a.friendsCollectedAt ?? old?.friendsCollectedAt ?? null,
           a.followersCollectedAt ?? old?.followersCollectedAt ?? null,
           +!!a.friendsSampleComplete, +!!a.followersSampleComplete);
       }
     });
+  }
+
+  updateAccountStatus(id: string, patch: AccountStatusPatch): AccountRecord | null {
+    const existing = this.getAccount(id);
+    if (!existing) return null;
+    this.mutate(() => {
+      this.sql('UPDATE accounts SET protected=?, deleted=?, suspended=? WHERE id=?').run(
+        +(patch.isProtected ?? existing.isProtected),
+        +(patch.isDeleted ?? existing.isDeleted),
+        +(patch.isSuspended ?? Boolean(existing.isSuspended)),
+        id,
+      );
+    });
+    return this.getAccount(id);
   }
 
   getRelationIds(accountId: string, type: RelationType): string[] | null {

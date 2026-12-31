@@ -94,7 +94,11 @@ export function readScope(db: XGraphDb, req: GraphBuildRequest) {
     return {
       id, screenName: a?.screenName ?? id, name: a?.name ?? id, bio: a?.bio ?? '',
       followersCount: a?.followersCount ?? 0, friendsCount: a?.friendsCount ?? 0,
-      isRoot: i === 0, hasAvatar: Boolean(a?.avatarUrl || a?.isSynthetic || cachedAvatars.has(id)),
+      isRoot: i === 0,
+      isProtected: Boolean(a?.isProtected),
+      isDeleted: Boolean(a?.isDeleted),
+      isSuspended: Boolean(a?.isSuspended),
+      hasAvatar: Boolean(a?.avatarUrl || a?.isSynthetic || cachedAvatars.has(id)),
       avatarUrl: '/api/avatars/' + encodeURIComponent(id), degree: 0,
       overlapCoverage: relations[i] === null ? 0 : 1,
     };

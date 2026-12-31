@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ExternalLink, X } from 'lucide-react';
 import { avatarUrl } from '../api/client';
+import type { AccountStatusPatch } from '../../shared/types';
 import type { RenderGraph } from '../graph/layoutController';
 
 export interface AccountSidebarProps {
@@ -9,6 +10,7 @@ export interface AccountSidebarProps {
   index: number;
   onClose: () => void;
   onSelectNeighbor: (index: number) => void;
+  onUpdateStatus?: (accountId: string, patch: AccountStatusPatch) => Promise<void>;
 }
 
 const NEIGHBOR_LIMIT = 15;
@@ -21,14 +23,25 @@ function coverageTone(c: number): 'good' | 'mid' | 'low' {
   return c >= 0.75 ? 'good' : c >= 0.35 ? 'mid' : 'low';
 }
 
-export function AccountSidebar({ graph, index, onClose, onSelectNeighbor }: AccountSidebarProps) {
+export function AccountSidebar({ graph, index, onClose, onSelectNeighbor, onUpdateStatus }: AccountSidebarProps) {
   const node = graph.nodes[index];
   const [failedId, setFailedId] = useState<string | null>(null);
+  const [savingStatus, setSavingStatus] = useState<keyof AccountStatusPatch | null>(null);
   if (!node) return null;
   const community = graph.communities[node.community];
   const neighbors = graph.neighbors[index].slice(0, NEIGHBOR_LIMIT);
   const weights = graph.neighborWeights[index];
   const coverage = Math.max(0, Math.min(1, node.overlapCoverage));
+
+  const toggleStatus = async (key: keyof AccountStatusPatch, nextValue: boolean) => {
+    if (!onUpdateStatus || savingStatus) return;
+    setSavingStatus(key);
+    try {
+      await onUpdateStatus(node.id, { [key]: nextValue });
+    } finally {
+      setSavingStatus(null);
+    }
+  };
 
   return (
     <aside className="glass account-sidebar" aria-label={`Account details for @${node.screenName}`}>
@@ -80,7 +93,57 @@ export function AccountSidebar({ graph, index, onClose, onSelectNeighbor }: Acco
           Overlap coverage {Math.round(coverage * 100)}%
         </span>
         {node.isRoot && <span className="tag">Root</span>}
+        {node.isSuspended && (
+          <span className="tag" style={{ borderColor: '#ef4444', color: '#fca5a5' }}>
+            Banned
+          </span>
+        )}
+        {node.isDeleted && (
+          <span className="tag" style={{ borderColor: '#94a3b8', color: '#cbd5e1' }}>
+            Deleted
+          </span>
+        )}
+        {node.isProtected && (
+          <span className="tag" style={{ borderColor: '#f59e0b', color: '#fcd34d' }}>
+            Hidden
+          </span>
+        )}
       </div>
+
+      {onUpdateStatus && (
+        <div className="acct-status-controls">
+          <h3 className="section-title">Account status</h3>
+          <div className="btn-row">
+            <button
+              type="button"
+              className={`btn${node.isDeleted ? ' primary' : ''}`}
+              disabled={savingStatus !== null}
+              onClick={() => void toggleStatus('isDeleted', !node.isDeleted)}
+              style={{ fontSize: 12, padding: '4px 10px' }}
+            >
+              Deleted
+            </button>
+            <button
+              type="button"
+              className={`btn${node.isProtected ? ' primary' : ''}`}
+              disabled={savingStatus !== null}
+              onClick={() => void toggleStatus('isProtected', !node.isProtected)}
+              style={{ fontSize: 12, padding: '4px 10px' }}
+            >
+              Hidden
+            </button>
+            <button
+              type="button"
+              className={`btn${node.isSuspended ? ' danger' : ''}`}
+              disabled={savingStatus !== null}
+              onClick={() => void toggleStatus('isSuspended', !node.isSuspended)}
+              style={{ fontSize: 12, padding: '4px 10px' }}
+            >
+              Banned
+            </button>
+          </div>
+        </div>
+      )}
 
       <h3 className="section-title">Top connections</h3>
       {neighbors.length === 0 ? (
