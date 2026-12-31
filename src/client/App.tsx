@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Database, FileUp, Loader2, Sparkles, X } from 'lucide-react';
 import { api } from './api/client';
 import { CLASSIC_PRESET, DEMO_DEFAULT_NODE_COUNT } from '../shared/constants';
-import type { DatasetSummary, GraphBuildRequest, HarvestJobStatus } from '../shared/types';
+import type { AccountStatusPatch, DatasetSummary, GraphBuildRequest, HarvestJobStatus } from '../shared/types';
 import { GraphRenderer } from './graph/canvasRenderer';
 import { LayoutController } from './graph/layoutController';
 import type { RenderGraph } from './graph/layoutController';
@@ -288,6 +288,25 @@ export function App() {
     renderer.flyTo(index);
   }, []);
 
+  const updateAccountStatus = useCallback(async (accountId: string, patch: AccountStatusPatch) => {
+    try {
+      const updated = await api.updateAccountStatus(accountId, patch);
+      setGraph((current) => {
+        if (!current) return current;
+        const idx = current.indexById.get(accountId);
+        if (idx === undefined) return current;
+        const node = current.nodes[idx];
+        node.isProtected = updated.isProtected;
+        node.isDeleted = updated.isDeleted;
+        node.isSuspended = Boolean(updated.isSuspended);
+        return { ...current, nodes: [...current.nodes] };
+      });
+      rendererRef.current?.requestRender();
+    } catch (e) {
+      setNotice({ kind: 'error', text: errText(e) });
+    }
+  }, []);
+
   const closeSidebar = useCallback(() => {
     rendererRef.current?.select(null);
     setSelected(null);
@@ -397,7 +416,13 @@ export function App() {
       )}
 
       {sidebarOpen && graph && selected !== null && (
-        <AccountSidebar graph={graph} index={selected} onClose={closeSidebar} onSelectNeighbor={flyToNode} />
+        <AccountSidebar
+          graph={graph}
+          index={selected}
+          onClose={closeSidebar}
+          onSelectNeighbor={flyToNode}
+          onUpdateStatus={updateAccountStatus}
+        />
       )}
 
       <div className="banners" style={{ right: sidebarOpen ? SIDEBAR_WIDTH + 24 : 16 }}>

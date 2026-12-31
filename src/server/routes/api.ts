@@ -300,6 +300,31 @@ export function createApp(options: CreateAppOptions): Express {
     }
   });
 
+  app.patch('/api/accounts/:id/status', (req, res) => {
+    try {
+      const id = req.params.id?.trim();
+      if (!id) throw new HttpError(400, 'Account ID is required.');
+      const body = asObject(req.body);
+      const patch: { isProtected?: boolean; isDeleted?: boolean; isSuspended?: boolean } = {};
+      for (const key of ['isProtected', 'isDeleted', 'isSuspended'] as const) {
+        if (body[key] !== undefined) {
+          if (typeof body[key] !== 'boolean') {
+            throw new HttpError(400, `${key} must be a boolean.`);
+          }
+          patch[key] = body[key];
+        }
+      }
+      if (Object.keys(patch).length === 0) {
+        throw new HttpError(400, 'Provide at least one status flag (isProtected, isDeleted, isSuspended).');
+      }
+      const updated = db.updateAccountStatus(id, patch);
+      if (!updated) throw new HttpError(404, 'Account not found.');
+      res.json(updated);
+    } catch (err) {
+      sendSafeError(res, err);
+    }
+  });
+
   app.post('/api/harvest/estimate', (req, res) => {
     try {
       const body = asObject(req.body);

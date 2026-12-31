@@ -628,13 +628,16 @@ export class GraphRenderer {
         ctx.globalAlpha = alpha;
         lastFill = '';
       }
-      if (showRings || !bitmap) {
+      const isOffline = n.isDeleted || n.isSuspended || n.isProtected;
+      if (showRings || !bitmap || isOffline) {
         const lw = Math.max(1.5, sr * 0.07);
-        ctx.strokeStyle = n.color;
-        ctx.lineWidth = lw;
+        ctx.strokeStyle = n.isSuspended ? '#ef4444' : n.isDeleted ? '#94a3b8' : n.isProtected ? '#f59e0b' : n.color;
+        ctx.lineWidth = isOffline ? Math.max(2, lw) : lw;
+        if (isOffline) ctx.setLineDash([4, 3]);
         ctx.beginPath();
         ctx.arc(sx, sy, sr + lw / 2, 0, Math.PI * 2);
         ctx.stroke();
+        if (isOffline) ctx.setLineDash([]);
       }
     }
     ctx.globalAlpha = 1;

@@ -207,7 +207,7 @@ export class HarvestManager {
 
     const saveProfiles = (profiles: Partial<AccountRecord>[]) => {
       const fields = ['screenName', 'name', 'bio', 'avatarUrl', 'followersCount', 'friendsCount',
-        'statusesCount', 'isProtected', 'isDeleted'] as const;
+        'statusesCount', 'isProtected', 'isDeleted', 'isSuspended'] as const;
       const checked = profiles.flatMap((profile) => {
         if (!profile.id || !/^\d+$/.test(profile.id) || hasSecret(profile.id)) return [];
         const metadata = fields.flatMap((field) => {
@@ -278,8 +278,8 @@ export class HarvestManager {
             account = this.store.getAccount(id);
             if (account?.screenName && !hasSecret(account.screenName)) status.currentScreenName = account.screenName;
           }
-          if (account?.isProtected || account?.isDeleted) {
-            status.warnings.push(`Skipped protected or deleted account ${status.currentScreenName ?? id}.`);
+          if (account?.isProtected || account?.isDeleted || account?.isSuspended) {
+            status.warnings.push(`Skipped unavailable (protected/deleted/banned) account ${status.currentScreenName ?? id}.`);
             status.processedAccounts++;
             continue;
           }
@@ -312,12 +312,16 @@ export class HarvestManager {
           status.processedAccounts++;
         } catch (err) {
           if (err instanceof ProviderHttpError && (err.status === 403 || err.status === 404)) {
-            const patch = err.status === 403
-              ? { id, isProtected: true }
-              : { id, isDeleted: true };
+            const suspended = err.status === 403 && /suspend|banned/i.test(err.message);
+            const patch = suspended
+              ? { id, isSuspended: true }
+              : err.status === 403
+                ? { id, isProtected: true }
+                : { id, isDeleted: true };
             this.store.upsertAccounts([patch]);
+            const label = suspended ? 'banned/suspended' : err.status === 403 ? 'protected' : 'deleted/unavailable';
             status.warnings.push(
-              `Skipped ${err.status === 403 ? 'protected' : 'deleted/unavailable'} account ${status.currentScreenName ?? id} (HTTP ${err.status}).`,
+              `Skipped ${label} account ${status.currentScreenName ?? id} (HTTP ${err.status}).`,
             );
             status.processedAccounts++;
             continue;

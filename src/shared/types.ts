@@ -5,6 +5,12 @@ export type InteractionKind = 'like' | 'mention' | 'reply' | 'retweet';
 export type EdgeSignal = '2hop' | 'bio' | 'interaction' | 'hybrid';
 export type HarvestProvider = 'socialdata' | 'apify';
 
+export interface AccountStatusPatch {
+  isProtected?: boolean;
+  isDeleted?: boolean;
+  isSuspended?: boolean;
+}
+
 export interface AccountRecord {
   id: string;
   screenName: string;
@@ -16,6 +22,7 @@ export interface AccountRecord {
   avatarUrl: string | null;
   isProtected: boolean;
   isDeleted: boolean;
+  isSuspended?: boolean;
   isSynthetic?: boolean;
   lastProfileAt: string | null;
   friendsCollectedAt: string | null;
@@ -172,6 +179,9 @@ export interface GraphNode {
   followersCount: number;
   friendsCount: number;
   isRoot: boolean;
+  isProtected?: boolean;
+  isDeleted?: boolean;
+  isSuspended?: boolean;
   hasAvatar: boolean;
   avatarUrl: string;
   degree?: number;

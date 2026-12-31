@@ -519,4 +519,45 @@ describe('X-Graph Express API end-to-end', () => {
     expect(reEst.status).toBe(200);
     expect(reEst.data.warnings.some((w) => w.includes('protected or deleted'))).toBe(true);
   });
+
+  it('persists deleted, hidden and banned status tags across profile updates', async () => {
+    const srv = await startTestServer();
+    srv.db.upsertAccounts([{ id: '@me' }, { id: '@alice' }, { id: '@bob' }]);
+    srv.db.saveRelationIds('@me', 'friends', ['@alice', '@bob'], true);
+
+    // Tag @alice as deleted and @bob as banned/suspended
+    const patchAlice = await fetch(`${srv.baseUrl}/api/accounts/${encodeURIComponent('@alice')}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ isDeleted: true, isProtected: true }),
+    });
+    expect(patchAlice.status).toBe(200);
+    const patchBob = await fetch(`${srv.baseUrl}/api/accounts/${encodeURIComponent('@bob')}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ isSuspended: true }),
+    });
+    expect(patchBob.status).toBe(200);
+
+    // Verify status flags appear in /api/graph/build payload
+    const graphRes = await jsonPost<GraphPayload>(srv.baseUrl, '/api/graph/build', {
+      rootAccountId: '@me',
+      mode: 'bio-proxy',
+      edgeWeighting: 'raw',
+      topN: 20,
+      maxFriendRank: 15,
+      maxFriendRatio: 0,
+      mutualsOnly: false,
+    });
+    expect(graphRes.status).toBe(200);
+    const aliceNode = graphRes.data.nodes.find((n) => n.id === '@alice');
+    const bobNode = graphRes.data.nodes.find((n) => n.id === '@bob');
+    expect(aliceNode?.isDeleted).toBe(true);
+    expect(aliceNode?.isProtected).toBe(true);
+    expect(bobNode?.isSuspended).toBe(true);
+
+    srv.db.upsertAccounts([{ id: '@alice', name: 'Alice' }, { id: '@bob', name: 'Bob' }]);
+    expect(srv.db.getAccount('@alice')?.isDeleted).toBe(true);
+    expect(srv.db.getAccount('@bob')?.isSuspended).toBe(true);
+  });
 });

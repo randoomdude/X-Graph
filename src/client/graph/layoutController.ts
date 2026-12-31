@@ -16,6 +16,9 @@ export interface RenderNode {
   friendsCount: number;
   degree: number;
   isRoot: boolean;
+  isProtected: boolean;
+  isDeleted: boolean;
+  isSuspended: boolean;
   hasAvatar: boolean;
   avatarUrl: string;
   overlapCoverage: number;
@@ -131,6 +134,9 @@ export class LayoutController {
       friendsCount: gn.friendsCount,
       degree: 0,
       isRoot: gn.isRoot,
+      isProtected: Boolean(gn.isProtected),
+      isDeleted: Boolean(gn.isDeleted),
+      isSuspended: Boolean(gn.isSuspended),
       hasAvatar: gn.hasAvatar,
       avatarUrl: gn.avatarUrl && gn.avatarUrl.startsWith('/') ? gn.avatarUrl : `/api/avatars/${encodeURIComponent(gn.id)}`,
       overlapCoverage: gn.overlapCoverage,
